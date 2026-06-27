@@ -3,7 +3,7 @@
 **Produto:** Project Dataverse Publisher (alinhado ao produto existente **OnePlanner PPM**)
 **Cliente:** ProjectSA / OnePlanner PPM
 **Autor:** Claudio (especialista VSTO / Dataverse / M365)
-**Data:** 2026-06-27 · **Versão:** 2.0 (revisada após (a) revisão técnica adversarial e (b) recebimento do schema real `psa_pwa_*`)
+**Data:** 2026-06-27 · **Versão:** 2.1 (revisada após (a) revisão técnica adversarial, (b) schema `psa_pwa_*` e (c) **schema de destino autoritativo `psa_desktop_*` atualizado**)
 **Status:** 🟡 **Aguardando validação — não iniciar codificação antes da aprovação desta proposta**
 
 ---
@@ -15,9 +15,9 @@ Permitir que usuários publiquem, a partir do **Microsoft Project Desktop**, o p
 > **Duas descobertas que definem esta proposta:**
 >
 > 1. O material enviado (`ProjectAddIn.zip` + capturas) **não é um mockup** — é um **add-in VSTO já existente e maduro** (**OnePlanner PPM / "Project Sync"**, ClickOnce v1.0.0.38) que **já implementa grande parte do fluxo** (login MSAL, leitura de metadados, publicação de projeto/tarefa/recurso, mapeamento, logging, ClickOnce). A análise foi feita por **engenharia reversa dos metadados** do `ProjectAddIn.dll` (sem código-fonte no pacote).
-> 2. O schema Dataverse de destino informado pelo cliente é uma **réplica do schema PWA (Project Web App)** em Dataverse, com prefixo **`psa_pwa_`** — e **não** as tabelas `psa_desktop_*` que o binário atual utiliza. Esse schema PWA **já contém, nativamente, as tabelas que faltavam** no add-in atual: **atribuições, time-phased de tarefa e de atribuição, baselines (projeto/tarefa/atribuição) e baselines time-phased, vínculos de tarefas e a dimensão de tempo (TimeSet)**.
+> 2. O **schema de destino autoritativo** (confirmado pelo cliente) é o **`psa_desktop_*` atualizado** (nomes limpos: `psa_desktop_projects`, `psa_desktop_tasks`, `psa_desktop_resources`, `psa_desktop_logs`, etc.) — diferente tanto dos nomes antigos do binário (`psa_desktop_projectses`/`...taskses`) quanto do schema `psa_pwa_*` (provável **camada de relatório/PWA a jusante**). Esse schema atualizado **já contém, nativamente, as tabelas que faltavam**: **time-phased de tarefa e de baseline, baselines (projeto/tarefa)**, um **subsistema de campos personalizados dirigido por metadados** (metadata/normalized/history) e — **presumivelmente, abaixo da dobra da captura** — **atribuições e seu time-phased/baseline** (a confirmar).
 
-**Recomendação central:** **estender** o add-in existente — **retargetando** a gravação para o schema `psa_pwa_*` e **adicionando** os extratores/publicadores de **atribuições, time-phased, baselines e task-links**, além de `$batch`, resiliência a throttling (429) e telas de mapeamento. Reaproveita-se toda a fundação comprovada (MSAL, DataverseService, repositórios, ribbon, mapeamento, logging, ClickOnce).
+**Recomendação central:** **estender** o add-in existente — **retargetando** a gravação para o schema `psa_desktop_*` atualizado e **adicionando** os extratores/publicadores de **atribuições, time-phased, baselines, custom-fields normalizados** (e vínculos de tarefa), além de `$batch`, resiliência a throttling (429) e telas de mapeamento. Reaproveita-se toda a fundação comprovada (MSAL, DataverseService, repositórios, ribbon, mapeamento, logging, ClickOnce).
 
 ---
 
@@ -28,7 +28,7 @@ Permitir que usuários publiquem, a partir do **Microsoft Project Desktop**, o p
 | `Doc1.docx` (3 imagens) | Screenshots do Project Professional | Ribbon real (`OnePlanner PPM`), diálogo de config com marca **oneplanner** apontando p/ `https://oneplannerppm-dev.crm2.dynamics.com/`, login Microsoft (MSAL account picker) |
 | `ProjectAddIn.zip` | Pacote ClickOnce x64 + ARM64 (Release 2026-06-25) | Binários, `defaults.json`, `ProjectAddIn.dll.config`, `Install.ps1`, `README-PUBLISH.md`, certificado |
 | `ProjectAddIn.dll` | 312 tipos (descompilação de metadados .NET + heap de strings) | Arquitetura, serviços, repositórios, modelos, estratégia de auth e de upsert |
-| **Lista de tabelas Dataverse** (captura do maker portal) | Tabelas `psa_pwa_*` | **Schema de destino real (PWA replicado em Dataverse)** |
+| **Listas de tabelas Dataverse** (capturas do maker portal) | Tabelas `psa_pwa_*` e **`psa_desktop_*` atualizado** | **`psa_desktop_*` atualizado = destino autoritativo**; `psa_pwa_*` = provável camada de relatório a jusante |
 
 > Não havia **código-fonte** no pacote — apenas binários. A arquitetura foi reconstruída por engenharia reversa, **suficiente para a proposta**, mas **o código-fonte original será necessário para a implementação** (ver Seção 13). O `README-PUBLISH.md` do pacote referencia o caminho de build `D:\Projetos\Nebert\addproject` — **é o caminho da máquina de build do dev original**, não uma garantia de acesso ao repositório; precisa ser confirmado.
 
@@ -70,19 +70,20 @@ ProjectAddIn (VSTO, .NET Framework, ClickOnce)
 
 ### 2.3 Funcionalidades-bônus existentes (preservar): SharePoint (.mpp), check-in/out com recuperação de órfãos, abrir-projeto-do-Dataverse (round-trip), salvar-como-modelo, mapeamento recurso↔usuário Dataverse, log no Dataverse.
 
-### 2.4 Gap analysis (vs. requisitos + schema `psa_pwa_*`)
+### 2.4 Gap analysis (vs. requisitos + schema de destino `psa_desktop_*` atualizado)
 
-| # | Requisito | Status na base atual | Schema `psa_pwa_*` tem tabela? | Ação |
+| # | Requisito | Status na base atual | Tabela no destino `psa_desktop_*` atualizado? | Ação |
 |---|---|---|---|---|
-| 1 | **Time-phased** (tarefa e atribuição) | ❌ Ausente (nenhum uso de `TimeScaleData`) | ✅ `psa_pwa_tasktimephased`, `psa_pwa_assignmenttimephased`, `psa_pwa_timeset` | **Construir** extrator + publicador |
-| 2 | **Atribuições** como registros discretos | ❌ Ausente (só `psa_resourcenames` em texto) | ✅ `psa_pwa_assignments` | **Construir** |
-| 3 | **Baselines** (projeto/tarefa/atribuição) + baseline time-phased | ⚠️ Hoje em colunas inline `Baseline1..10` no schema desktop | ✅ `psa_pwa_projectbaselines`, `psa_pwa_taskbaselines`, `psa_pwa_assignmentbaselines`, `psa_pwa_taskbaselinetimephased`, `psa_pwa_assignmentbaselinetimephased` | **Construir** (com `BaselineNumber`) |
-| 4 | **Vínculos de tarefa** (predecessoras/sucessoras) | ⚠️ Hoje texto `psa_predecessors`/`psa_successors` | ✅ `psa_pwa_tasklinks` | **Construir** (links discretos) |
-| 5 | **`$batch`** (lotes) | ❌ Ausente (registro-a-registro) | — | **Construir** BatchService |
-| 6 | **429 / Retry-After / backoff** | ❌ Ausente | — | **Construir** ThrottlingHandler |
-| 7 | **Alternate Keys / upsert robusto** | ❌ Usa query-then-write | depende de criação de chaves | **Construir** (com chave surrogate — Seção 8.1) |
-| 8 | **UI de mapeamento** p/ atribuições, time-phased, baselines | ❌ Só projeto e tarefa | — | **Construir** |
-| 9 | **Retarget de `psa_desktop_*` → `psa_pwa_*`** | ❌ Aponta p/ desktop | — | **Reconfigurar** + reescrever conversores |
+| 1 | **Time-phased** (tarefa) | ❌ Ausente (nenhum uso de `TimeScaleData`) | ✅ `psa_desktop_tasks_timephased`, `psa_desktop_tasksbaseline_timephased` | **Construir** extrator + publicador |
+| 2 | **Time-phased de atribuição** | ❌ Ausente | ⚠️ presumido `psa_desktop_assignments_timephased` (abaixo da dobra — confirmar) | **Construir** |
+| 3 | **Atribuições** como registros discretos | ❌ Ausente (só `psa_resourcenames` em texto) | ⚠️ presumido `psa_desktop_assignments` (confirmar) | **Construir** |
+| 4 | **Baselines** (projeto/tarefa) + baseline time-phased | ⚠️ Inline `Baseline1..10` no binário | ✅ `psa_desktop_projectsbaseline`, `psa_desktop_tasksbaseline`, `psa_desktop_tasksbaseline_timephased` | **Construir** (com `BaselineNumber`) |
+| 5 | **Campos personalizados** normalizados (metadata/normalized/history) | ⚠️ Hoje colunas fixas Text1-30/etc. | ✅ `psa_desktop_customfields_metadata/normalized/history` + `*_customfields` | **Construir** mapeador dedicado |
+| 6 | **`$batch`** (lotes) | ❌ Ausente (registro-a-registro) | — | **Construir** BatchService |
+| 7 | **429 / Retry-After / backoff** | ❌ Ausente | — | **Construir** ThrottlingHandler |
+| 8 | **Alternate Keys / upsert robusto** | ❌ Usa query-then-write | depende de criação de chaves | **Construir** (chave surrogate — Seção 8.1) |
+| 9 | **UI de mapeamento** p/ atribuições, time-phased, baselines, custom-fields | ❌ Só projeto e tarefa | — | **Construir** |
+| 10 | **Retarget** nomes antigos → `psa_desktop_*` atualizado | ❌ Aponta p/ nomes antigos | — | **Reconfigurar** + reescrever conversores |
 
 ---
 
@@ -103,7 +104,7 @@ Project Desktop (COM/STA)  ──Interop──▶  ProjectAddIn (VSTO, .NET FW 4
                                           └ Logging: LogService/SyncLog (local %AppData% + Dataverse, com redação)
                                                        │ HTTPS (OAuth Bearer)
                                                        ▼
-                       Dataverse Web API /api/data/v9.2  →  schema psa_pwa_* (PWA)
+                       Dataverse Web API /api/data/v9.2  →  schema psa_desktop_* (destino)
                                  ★ = entregas novas desta proposta (inclui TaskPane)
 ```
 
@@ -173,7 +174,7 @@ Project Desktop (COM/STA)  ──Interop──▶  ProjectAddIn (VSTO, .NET FW 4
 |---|---|---|
 | **Projeto** | `Application.ActiveProject` | Name, GUID, FileName, Start/Finish/StatusDate/CurrentDate, Calendar, Author/Manager/Company, Notes, custom fields |
 | **Tarefas** | `Project.Tasks` (ignorar `null`) | UID, ID, Name, WBS, Outline, Summary/Milestone/Active/Manual, datas, Duration, Work/Actual/Remaining, %Complete/%Physical, Constraint, Deadline, Priority, Notes; **hierarquia via OutlineLevel + parent UID** |
-| **Vínculos** ★ | `Task.TaskDependencies` (ou Predecessors/Successors) | Predecessor/Successor UID, **tipo (FS/SS/FF/SF)**, lag → `psa_pwa_tasklinks` |
+| **Vínculos** ★ | `Task.TaskDependencies` (ou Predecessors/Successors) | Predecessor/Successor UID, **tipo (FS/SS/FF/SF)**, lag → tabela de links (se existir) ou campo texto |
 | **Atribuições** ★ | `Task.Assignments` | AssignmentUID, TaskUID, ResourceUID, Units, Work/Actual/Remaining, Cost/ActualCost, Start/Finish, Delay, Notes |
 | **Recursos** ★ | `Project.Resources` | UID, Name, Initials, Type, MaxUnits, rates, calendar |
 | **Baselines** ★ | campos `Baseline0..10` de Task/Assignment/Project | **`BaselineNumber` (0–10)** identifica qual baseline → tabelas `*baselines` |
@@ -195,10 +196,10 @@ Project Desktop (COM/STA)  ──Interop──▶  ProjectAddIn (VSTO, .NET FW 4
 ⚠️ **Restrição crítica:** Alternate Keys do Dataverse **não suportam colunas DateTime, Lookup, nem Multiline** — apenas **String, Whole Number, Decimal** (e poucos outros). Portanto **não** é possível chavear time-phased por `periodstart/periodend` (DateTime) nem por lookups.
 
 **Estratégia adotada:**
-1. **Entidades de dimensão estável** (projeto/tarefa/atribuição/recurso): Alternate Key em **String/Whole Number** com o GUID nativo do Project (`psa_pwa_*guid`).
+1. **Entidades de dimensão estável** (projeto/tarefa/atribuição/recurso): Alternate Key em **String/Whole Number** com o GUID nativo do Project (`psa_desktop_*guid`).
 2. **Time-phased / baseline time-phased** (alto volume): criar uma **coluna surrogate String** determinística, ex.:
-   `psa_pwa_tpkey = "{taskOrAssignmentGuid}|{yyyymmdd}|{valueType}|{baselineNumber}"`
-   e usar **essa coluna String como Alternate Key**. O período (`yyyymmdd`) também pode referenciar a dimensão **`psa_pwa_timeset`** (lookup para consulta), mas a **chave de upsert é a String surrogate**, não o lookup.
+   `psa_desktop_tpkey = "{taskOrAssignmentGuid}|{yyyymmdd}|{valueType}|{baselineNumber}"`
+   e usar **essa coluna String como Alternate Key**. Como o schema `psa_desktop_*` guarda o período **inline** (start/end) e Alternate Keys **não aceitam DateTime**, a String surrogate (`yyyymmdd`) **é** o mecanismo de upsert.
 3. **Fallback configurável (query-then-write):** mantido para tabelas sem chave alternativa, com campos de chave **configuráveis pelo usuário** (conforme prompt).
 
 > **Semântica do upsert:** Alt-key com `PATCH .../tabela(chave='x')` **cria-se-ausente**. Para *update-only* usar `If-Match: *`; para *insert-only*, `If-None-Match: *`. Alt-key **remove o GET extra** e é o padrão recomendado, mas **não é trava de concorrência** — tratar `412`/duplicidade.
@@ -223,59 +224,74 @@ Project Desktop (COM/STA)  ──Interop──▶  ProjectAddIn (VSTO, .NET FW 4
 
 ---
 
-## 9. Modelo de dados — schema `psa_pwa_*` (PWA replicado no Dataverse)
+## 9. Modelo de dados — schema de destino `psa_desktop_*` (atualizado)
 
-O destino é o schema **PWA** já existente no ambiente do cliente. **Não é necessário criar as tabelas** (elas já existem); o trabalho é **mapear** os objetos do Project para elas e **criar as Alternate Keys** de upsert.
+> **Destino autoritativo (informado pelo cliente):** o schema **`psa_desktop_*` atualizado** (nomes "limpos": `psa_desktop_projects`, `psa_desktop_tasks`, `psa_desktop_resources`, etc.) — e **não** os nomes antigos auto-pluralizados do binário (`psa_desktop_projectses`, `...taskses`, `...custonfieldses`) nem o schema `psa_pwa_*` (provável **camada de relatório/PWA a jusante**, possivelmente alimentada por dataflows; ver Seção 13). **As tabelas já existem** — o trabalho é **mapear** e **criar as Alternate Keys** de upsert.
+>
+> ⚠️ A captura está **rolada/truncada** (corta em `psa_desktop_tasksbaseline_timephased`); presumimos a existência das tabelas de **atribuições** abaixo da dobra (`psa_desktop_assignments`, `..._timephased`, `...baseline`, `...baseline_timephased`) — **a confirmar** (Seção 13). Os **nomes lógicos exatos das colunas** serão confirmados via metadados (`EntityDefinitions`) para finalizar o entregável #9.
 
-> ⚠️ Os **nomes lógicos exatos das colunas** abaixo são os **nomes documentados do schema PWA**; precisam ser **confirmados via metadados** do ambiente (botão "Carregar metadados" / `EntityDefinitions`). O entregável #9 (mapeamento campo-a-campo) será finalizado após essa confirmação.
-
-### 9.1 Tabelas-alvo e papel
+### 9.1 Tabelas-alvo e papel (visíveis na captura)
 
 | Tabela (logical) | Display | Papel | Origem Project |
 |---|---|---|---|
-| `psa_pwa_projects` | PWA_Projects | Projeto | `ActiveProject` |
-| `psa_pwa_tasks` | PWA_Tasks | Tarefas (hierarquia) | `Project.Tasks` |
-| `psa_pwa_tasklinks` | PWA_TaskLinks | Vínculos predecessora/sucessora (tipo+lag) | `Task` dependencies |
-| `psa_pwa_assignments` | PWA_Assignments | Atribuições | `Task.Assignments` |
-| `psa_pwa_resources` | PWA_Resources | Recursos | `Project.Resources` |
-| `psa_pwa_timeset` | PWA_TimeSet | **Dimensão de tempo** (períodos/TimeByDay) | períodos gerados |
-| `psa_pwa_tasktimephased` | PWA_TaskTimephased | Time-phased de **tarefa** | `Task.TimeScaleData` |
-| `psa_pwa_assignmenttimephased` | PWA_AssignmentTimephased | Time-phased de **atribuição** | `Assignment.TimeScaleData` |
-| `psa_pwa_projectbaselines` | PWA_ProjectBaselines | Baselines de projeto (0–10) | `Project` baselines |
-| `psa_pwa_taskbaselines` | PWA_TaskBaselines | Baselines de tarefa (0–10) | `Task` baselines |
-| `psa_pwa_assignmentbaselines` | PWA_AssignmentBaselines | Baselines de atribuição (0–10) | `Assignment` baselines |
-| `psa_pwa_taskbaselinetimephased` | PWA_TaskBaselineTimephased | Time-phased de baseline de tarefa | `Task.TimeScaleData` (tipo baseline) |
-| `psa_pwa_assignmentbaselinetimephased` | PWA_AssignmentBaselineTimephased | Time-phased de baseline de atribuição | `Assignment.TimeScaleData` (baseline) |
+| `psa_desktop_projects` | Desktop_Projects | Projeto | `ActiveProject` |
+| `psa_desktop_projects_customfields` | Desktop_Projects_CustomFields | Campos personalizados de projeto | custom fields |
+| `psa_desktop_projectsbaseline` | Desktop_ProjectsBaseline | Baselines de projeto (0–10) | `Project` baselines |
+| `psa_desktop_tasks` | Desktop_Tasks | Tarefas (hierarquia) | `Project.Tasks` |
+| `psa_desktop_tasks_customfields` | Desktop_Tasks_CustomFields | Campos personalizados de tarefa | custom fields |
+| `psa_desktop_tasks_timephased` | Desktop_Tasks_Timephased | **Time-phased de tarefa** ★ | `Task.TimeScaleData` |
+| `psa_desktop_tasksbaseline` | Desktop_TasksBaseline | Baselines de tarefa (0–10) | `Task` baselines |
+| `psa_desktop_tasksbaseline_timephased` | Desktop_TasksBaseline_Timephased | **Time-phased de baseline de tarefa** ★ | `Task.TimeScaleData` (baseline) |
+| `psa_desktop_resources` | Desktop_Resources | Recursos | `Project.Resources` |
+| `psa_desktop_logs` | Desktop_Logs | Log de publicação/sincronização | add-in |
+| `psa_desktop_customfields_metadata` | Desktop_CustomFields_Metadata | **Definições/metadados** dos campos personalizados | metadados |
+| `psa_desktop_customfields_normalized` | Desktop_CustomFields_Normalized | **Valores normalizados** (modelo EAV) dos campos | valores |
+| `psa_desktop_customfields_history` | Desktop_CustomFields_History | **Histórico** de valores de campos personalizados | valores |
+| `psa_desktop_assignments` *(presumida)* | Desktop_Assignments | Atribuições ★ | `Task.Assignments` |
+| `psa_desktop_assignments_timephased` *(presumida)* | Desktop_Assignments_Timephased | Time-phased de atribuição ★ | `Assignment.TimeScaleData` |
+| `psa_desktop_assignmentsbaseline(_timephased)` *(presumida)* | — | Baselines de atribuição | `Assignment` baselines |
 
-### 9.2 Relacionamentos e chaves de upsert (proposta)
+### 9.2 Subsistema de campos personalizados (metadata-driven / normalizado)
+
+Diferente das colunas fixas `Text1-30/Number1-20/...` do binário antigo, o schema novo modela custom fields de forma **normalizada e dirigida por metadados**:
+1. `..._customfields_metadata` — define cada campo (nome, tipo, entidade-alvo, etc.);
+2. `..._customfields_normalized` — armazena os valores como linhas (EAV) referenciando o metadado e a entidade (projeto/tarefa);
+3. `..._customfields_history` — preserva versões/histórico dos valores.
+> A publicação de custom fields deve: ler `metadata` → escrever `normalized` (upsert por chave entidade+campo) → registrar `history`. **Mais flexível**, mas exige um **mapeador dedicado** (impacto na estimativa, Seção 12).
+
+### 9.3 Relacionamentos e chaves de upsert (proposta)
 
 ```
-projects (1)─┬─(N) tasks ──(N) assignments ──(N) assignmenttimephased ─┐
-             │        │            └─(N) assignmentbaselines           │
-             │        ├─(N) tasktimephased                             ├─▶ timeset (período)
-             │        ├─(N) taskbaselines / taskbaselinetimephased ────┘
-             │        └─(N) tasklinks (predecessora↔sucessora)
-             └─(N) projectbaselines
+projects (1)─┬─(N) tasks ──(N) assignments★ ──(N) assignments_timephased★
+             │        ├─(N) tasks_timephased ★
+             │        ├─(N) tasksbaseline / tasksbaseline_timephased ★
+             │        ├─(N) tasks_customfields ─▶ customfields_normalized ─▶ _history
+             │        └─ (predecessoras/sucessoras: campo texto ou tabela de links — a confirmar)
+             ├─(N) projects_customfields ─▶ customfields_normalized
+             └─(N) projectsbaseline
 ```
 
-| Tabela | Alternate Key proposta (somente String/Whole/Decimal) |
+| Tabela | Alternate Key proposta (somente String/Whole/Decimal — **sem DateTime/lookup**) |
 |---|---|
-| `psa_pwa_projects` | `ProjectGuid` (String) |
-| `psa_pwa_tasks` | `TaskGuid` (String) *(ou `ProjectGuid`+`TaskUID`)* |
-| `psa_pwa_assignments` | `AssignmentGuid` (String) *(ou `ProjectGuid`+`AssignmentUID`)* |
-| `psa_pwa_resources` | `ResourceGuid` (String) |
-| `psa_pwa_tasklinks` | `ProjectGuid`+`PredTaskUID`+`SuccTaskUID` |
-| `psa_pwa_timeset` | `PeriodKey` (String `yyyymmdd` ou `yyyymmdd_granularidade`) |
-| `psa_pwa_tasktimephased` | **`tpkey` String** = `taskguid|yyyymmdd|valueType` |
-| `psa_pwa_assignmenttimephased` | **`tpkey` String** = `assignmentguid|yyyymmdd|valueType` |
-| `psa_pwa_*baselines` | `{parent}guid`+`BaselineNumber` (Whole) |
-| `psa_pwa_*baselinetimephased` | **`tpkey` String** = `{parent}guid|yyyymmdd|valueType|baselineNumber` |
+| `psa_desktop_projects` | `ProjectGuid` (String) |
+| `psa_desktop_tasks` | `TaskGuid` (String) *(ou `ProjectGuid`+`TaskUID`)* |
+| `psa_desktop_assignments` | `AssignmentGuid` (String) *(ou `ProjectGuid`+`AssignmentUID`)* |
+| `psa_desktop_resources` | `ResourceGuid` (String) |
+| `psa_desktop_tasks_timephased` | **`tpkey` String** = `taskguid|yyyymmdd|valueType` |
+| `psa_desktop_assignments_timephased` | **`tpkey` String** = `assignmentguid|yyyymmdd|valueType` |
+| `psa_desktop_*baseline` | `{parent}guid`+`BaselineNumber` (Whole) |
+| `psa_desktop_*baseline_timephased` | **`tpkey` String** = `{parent}guid|yyyymmdd|valueType|baselineNumber` |
+| `psa_desktop_*_customfields` / `_normalized` | `entityGuid`+`fieldId` (String/Whole) |
 
-> **Baselines:** o campo **`BaselineNumber` (0–10)** resolve a fidelidade dos 10 baselines (em vez de colunas inline `Baseline1..10`). Cada baseline vira N linhas, uma por número.
-> **TimeSet:** antes (ou durante) a publicação time-phased, garantir as linhas de período em `psa_pwa_timeset` (upsert por `PeriodKey`) e referenciá-las via lookup nas linhas time-phased.
+> **Sem `TimeSet` neste schema:** o time-phased aqui guarda o período inline (start/end + valor). Como Alternate Keys **não aceitam DateTime**, a **chave surrogate String `tpkey`** (com `yyyymmdd`) é o mecanismo de upsert — exatamente o desenho da Seção 8.1.
+> **Baselines:** campo **`BaselineNumber` (0–10)**; cada baseline vira N linhas.
 
-### 9.3 Discrepância a resolver
-O binário atual grava em **`psa_desktop_*`**; o destino informado é **`psa_pwa_*`**. Como os nomes de tabela são resolvidos por **Environment Variables**, o **retarget é majoritariamente configuração + reescrita dos conversores** (`ConvertXModelToPayload`/`ConvertToJObject`) e novos repositórios para as tabelas novas. **A confirmar:** publicar **somente** em `psa_pwa_*` (substituindo `psa_desktop_*`) ou manter ambos.
+### 9.4 Discrepâncias a resolver (3 schemas observados)
+1. **Binário antigo** grava em `psa_desktop_projectses`/`...taskses` (nomes auto-pluralizados, com typo `custonfieldses`).
+2. **Schema `psa_pwa_*`** (captura anterior) — provável **camada de relatório/PWA** a jusante.
+3. **Schema `psa_desktop_*` atualizado** (esta captura) — **destino autoritativo** da publicação do add-in.
+
+Como os nomes de tabela são resolvidos por **Environment Variables**, o **retarget** para os nomes novos é majoritariamente **configuração + reescrita dos conversores** (`ConvertXModelToPayload`/`ConvertToJObject`) + **novos repositórios** (atribuições, time-phased, baselines, custom-fields normalizados). **A confirmar (Seção 13):** relação exata entre `psa_desktop_*` e `psa_pwa_*` e a lista completa de tabelas (parte truncada).
 
 ---
 
@@ -330,16 +346,16 @@ O binário atual grava em **`psa_desktop_*`**; o destino informado é **`psa_pwa
 | Módulo | Esforço (d) |
 |---|---:|
 | Setup ambiente/fonte/build (x64+ARM64), baseline de testes | 3–5 |
-| **Retarget `psa_desktop_*` → `psa_pwa_*`** (conversores + config + repositórios novos) | 4–7 |
+| **Retarget** nomes antigos → `psa_desktop_*` atualizado (conversores + config + repositórios novos) | 4–7 |
 | **AssignmentExtractor + publicador + repositório** | 4–6 |
-| **TimePhasedExtractor + publicador** (tarefa+atribuição) — *extração correta / configurabilidade / performance-streaming-memória* | **10–16** |
-| **TimeSet** (dimensão de período: geração + upsert + lookup) | 3–5 |
+| **TimePhasedExtractor + publicador** (tarefa + atribuição) — *extração correta / configurabilidade / performance-streaming-memória* | **10–16** |
+| **Campos personalizados normalizados** (mapper metadata/normalized/history) | 4–6 |
 | **Baselines** (projeto/tarefa/atribuição + baseline time-phased, com `BaselineNumber`) | 5–8 |
-| **TaskLinks** (vínculos discretos com tipo+lag) | 2–4 |
+| **TaskLinks** (vínculos discretos com tipo+lag — *se houver tabela; senão campo texto*) | 2–4 |
 | **BatchService (`$batch`)** | 3–5 |
 | **ThrottlingHandler (429/Retry-After/backoff)** | 2–3 |
 | **UpsertService + Alternate Keys surrogate** (+ provisionamento das chaves) | 4–6 |
-| **UI de mapeamento** (atribuições, time-phased, baselines) | 5–8 |
+| **UI de mapeamento** (atribuições, time-phased, baselines, custom-fields) | 5–8 |
 | **Task Pane lateral** ★ (status/última publicação) — *net-new* | 3–4 |
 | **Progresso/cancelamento + estimador de volume** ponta-a-ponta | 3–4 |
 | **Segurança** (App Reg dedicado, **token cache DPAPI net-new**, validação de URL S2, redação de logs S4, auditoria de secret S3) | 4–6 |
@@ -349,7 +365,7 @@ O binário atual grava em **`psa_desktop_*`**; o destino informado é **`psa_pwa
 | **Subtotal A** | **71–111 d** |
 | **+ contingência 15–25%** (R1/volume/schema) | **~82–139 d** |
 
-> A faixa anterior (44–68 d) da v1 estava **subestimada** (especialmente time-phased, testes de integração, segurança net-new e os módulos novos de baseline/tasklinks/timeset do schema PWA). A v2 reflete o escopo real.
+> A faixa anterior (44–68 d) da v1 estava **subestimada** (especialmente time-phased, testes de integração, segurança net-new e os módulos novos de baseline e de campos personalizados normalizados do schema `psa_desktop_*` atualizado). A v2 reflete o escopo real.
 
 ### Cenário B — **Reconstruir** a fundação (se R1 = fonte indisponível)
 Acrescentar ao A: fundação auth+DataverseClient+metadata+config segura (8–12), ribbon+task pane+forms base (6–9), project/task/resource extractors+repos+upsert (8–12), logging (2–3), e (opcional) check-in/out+SharePoint (8–14). **Total B ≈ 115–180 d** (com contingência).
@@ -359,13 +375,14 @@ Acrescentar ao A: fundação auth+DataverseClient+metadata+config segura (8–12
 ## 13. Decisões pendentes — **validar antes de codificar**
 
 1. **Fonte do código:** o repositório original do `ProjectAddIn` está acessível (Cenário A) ou reconstruímos (Cenário B)? *(O caminho `D:\Projetos\Nebert\addproject` no README é só a máquina de build do dev original.)*
-2. **Schema-alvo:** confirmar publicar em **`psa_pwa_*`** (substituindo `psa_desktop_*`) — e fornecer/permitir **leitura dos metadados** (nomes lógicos exatos das colunas) para finalizar o mapeamento campo-a-campo (entregável #9).
-3. **Tabelas "PWA …" (ícone de ramificação, sem prefixo) vs "PWA_… / `psa_pwa_…`"** na lista: são objetos distintos (dataflows/views?) ou duplicatas? Qual conjunto é o destino de gravação?
-4. **Escopo do time-phased/baselines:** granularidades e tipos prioritários (ex.: Work/Cost por semana), quais baselines (0–10) publicar, e teto de volume.
-5. **Alternate Keys:** há permissão para **criar as chaves alternativas** (incl. colunas surrogate String) nas tabelas `psa_pwa_*`?
-6. **App Registration dedicado** no Entra ID (quem tem admin para consent) — substituindo o id de exemplo.
-7. **Funcionalidades-bônus** (SharePoint, check-in/out, abrir-do-Dataverse): manter no escopo?
-8. **Distribuição:** ClickOnce (atual) ou **MSI/Intune**? Certificado corporativo de assinatura disponível?
+2. **Schema-alvo (confirmado = `psa_desktop_*` atualizado):** confirmar a **lista completa** das tabelas (a captura está **truncada** — faltam as de **atribuições**: `psa_desktop_assignments`, `..._timephased`, `...baseline`?), e fornecer/permitir **leitura dos metadados** (nomes lógicos exatos das colunas) para finalizar o mapeamento campo-a-campo (entregável #9).
+3. **Relação `psa_desktop_*` × `psa_pwa_*`:** o `psa_pwa_*` é uma **camada de relatório/PWA a jusante** (alimentada por dataflows a partir do `psa_desktop_*`)? O add-in deve gravar **somente** em `psa_desktop_*`?
+4. **Subsistema de campos personalizados:** confirmar o contrato de `customfields_metadata` / `_normalized` / `_history` (como o add-in deve popular/normalizar e versionar valores).
+5. **Escopo do time-phased/baselines:** granularidades e tipos prioritários (ex.: Work/Cost por semana), quais baselines (0–10) publicar, e teto de volume.
+6. **Alternate Keys:** há permissão para **criar as chaves alternativas** (incl. colunas surrogate String) nas tabelas `psa_desktop_*`?
+7. **App Registration dedicado** no Entra ID (quem tem admin para consent) — substituindo o id de exemplo.
+8. **Funcionalidades-bônus** (SharePoint, check-in/out, abrir-do-Dataverse): manter no escopo?
+9. **Distribuição:** ClickOnce (atual) ou **MSI/Intune**? Certificado corporativo de assinatura disponível?
 
 ---
 
@@ -380,7 +397,7 @@ Acrescentar ao A: fundação auth+DataverseClient+metadata+config segura (8–12
 | 5 | Configuração do App Registration (Entra ID) | firme |
 | 6 | Manual do usuário | firme |
 | 7 | Manual de instalação | firme |
-| 8 | Modelo de tabelas Dataverse | **dispensável** (schema `psa_pwa_*` já existe) — entregar **scripts de Alternate Keys** |
+| 8 | Modelo de tabelas Dataverse | **dispensável** (schema `psa_desktop_*` já existe) — entregar **scripts de Alternate Keys** |
 | 9 | Exemplo de mapeamento Project → Dataverse | firme (após confirmação de metadados — item 2) |
 | 10 | Relatório de testes | firme |
 | 11 | Guia de troubleshooting | firme |
